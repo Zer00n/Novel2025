@@ -1,4 +1,4 @@
-# 小说阅读网站 V1.0
+# 小说阅读网站 V2.0
 
 [![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)](https://python.org)
 [![Flask](https://img.shields.io/badge/Flask-2.x-green.svg)](https://flask.palletsprojects.com/)
