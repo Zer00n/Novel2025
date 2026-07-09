@@ -972,10 +972,11 @@ def novel_calendar():
             func.date(Novel.created_at)
         ).all()
         
-        # 转换为字典格式
+        # 转换为字典格式（兼容SQLite返回字符串/MySQL返回date对象）
         calendar_data = {}
         for stat in stats:
-            calendar_data[stat.date.strftime('%Y-%m-%d')] = stat.count
+            date_str = stat.date if isinstance(stat.date, str) else stat.date.strftime('%Y-%m-%d')
+            calendar_data[date_str] = stat.count
         
         return jsonify({
             'success': True,
