@@ -1,13 +1,14 @@
-# MySQL版本的Flask应用（无外键约束）
+# SQLite版本的Flask应用（云端环境适配）
 from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime, timedelta
 from sqlalchemy import func, extract
-import pymysql
+import os
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'XXXXXXXX'
-app.config['SQLALCHEMY_DATABASE_URI'] = 'mysql+pymysql://novol:XXXXXXXXX@X.X.X.X/novol'
+basedir = os.path.abspath(os.path.dirname(__file__))
+app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///' + os.path.join(basedir, 'novel.db')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 db = SQLAlchemy(app)
@@ -194,11 +195,11 @@ def novel_list():
         query = query.order_by(Novel.created_at.asc())
         print("DEBUG: 应用创建时间排序（升序）")
     elif sort_by == 'title':
-        # 使用COLLATE确保中文字符正确排序
-        query = query.order_by(db.text("novels.title COLLATE utf8mb4_unicode_ci ASC"), Novel.created_at.desc())
+        # SQLite原生支持中文字符排序
+        query = query.order_by(Novel.title.asc(), Novel.created_at.desc())
         print("DEBUG: 应用标题排序（升序）")
     elif sort_by == 'title_desc':
-        query = query.order_by(db.text("novels.title COLLATE utf8mb4_unicode_ci DESC"), Novel.created_at.desc())
+        query = query.order_by(Novel.title.desc(), Novel.created_at.desc())
         print("DEBUG: 应用标题排序（降序）")
     elif sort_by == 'rating':
         query = query.order_by(Novel.avg_rating.desc(), Novel.created_at.desc())
@@ -1106,14 +1107,11 @@ def get_categories():
 if __name__ == '__main__':
     print("🚀 启动小说阅读网站...")
     print("📊 数据库配置:")
-    print(f"   - 数据库: MySQL 9.4.0")
-    print(f"   - 地址: X.X.X.X:3306")
-    print(f"   - 数据库: novol")
-    print(f"   - 用户: novol")
+    print(f"   - 数据库: SQLite")
+    print(f"   - 文件: novel.db")
     print("🌐 访问地址:")
     print("   - 本地: http://127.0.0.1:5000")
-    print("   - 局域网: http://X.X.X.X:5000")
-    print("   - 添加测试数据: http://X.X.X.X:5000/add_test_data")
+    print("   - 添加测试数据: http://127.0.0.1:5000/add_test_data")
     print("-" * 50)
     
     app.run(

@@ -24,14 +24,11 @@ def start_server(mode='dev'):
     print("🚀 小说阅读网站服务器")
     print("=" * 50)
     print("📊 数据库配置:")
-    print("   - 数据库: MySQL 9.4.0")
-    print("   - 地址: X.X.X.X:3306")
-    print("   - 数据库: novol")
-    print("   - 用户: novol")
+    print("   - 数据库: SQLite")
+    print("   - 文件: novel.db")
     print("")
     print("🌐 访问地址:")
     print("   - 本地: http://127.0.0.1:5000")
-    print("   - 局域网: http://X.X.X.X:5000")
     print("")
     
     if mode == 'dev':
