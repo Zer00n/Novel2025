@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% block title %}添加图书 - 小说阅读网站{% endblock %}
+
+{% block extra_css %}
+<style>
+    .add-novel-section {
+        background: #fff;
+        border-radius: 12px;
+        padding: 30px;
+        margin-bottom: 30px;
+        box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+    }
+    .add-novel-section h4 {
+        border-bottom: 2px solid #4299e1;
+        padding-bottom: 10px;
+        margin-bottom: 20px;
+        color: #2d3748;
+    }
+    .upload-zone {
+        border: 2px dashed #cbd5e0;
+        border-radius: 10px;
+        padding: 40px;
+        text-align: center;
+        cursor: pointer;
+        transition: all 0.3s;
+        background: #f7fafc;
+    }
+    .upload-zone:hover, .upload-zone.dragover {
+        border-color: #4299e1;
+        background: #ebf8ff;
+    }
+    .upload-zone .icon {
+        font-size: 48px;
+        color: #a0aec0;
+        margin-bottom: 10px;
+    }
+    .upload-zone .text {
+        color: #718096;
+        font-size: 14px;
+    }
+    .upload-zone .text strong {
+        color: #4299e1;
+    }
+    .file-list {
+        margin-top: 15px;
+    }
+    .file-list .file-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 12px;
+        background: #edf2f7;
+        border-radius: 6px;
+        margin-bottom: 6px;
+        font-size: 14px;
+    }
+    .file-item .remove-file {
+        color: #e53e3e;
+        cursor: pointer;
+        font-size: 18px;
+        line-height: 1;
+    }
+    .form-label.required::after {
+        content: " *";
+        color: #e53e3e;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-lg-10 mx-auto">
+        <h3 class="mb-4"><i class="bi bi-plus-circle"></i> 添加图书</h3>
+
+        <!-- 手动添加 -->
+        <div class="add-novel-section">
+            <h4><i class="bi bi-pencil-square"></i> 手动添加</h4>
+            <form method="POST" action="{{ url_for('add_novel') }}">
+                <input type="hidden" name="action" value="manual">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label required">小说标题</label>
+                        <input type="text" name="title" class="form-control" placeholder="请输入小说标题" required>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label required">作者</label>
+                        <input type="text" name="author" class="form-control" placeholder="请输入作者名" required>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label required">分类</label>
+                        <select name="category_id" class="form-select" required>
+                            <option value="">请选择分类</option>
+                            {% for cat in categories %}
+                            <option value="{{ cat.id }}">{{ cat.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label">状态</label>
+                        <select name="status" class="form-select">
+                            <option value="ongoing">连载中</option>
+                            <option value="completed">已完结</option>
+                        </select>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label">简介</label>
+                        <textarea name="description" class="form-control" rows="3" placeholder="请输入小说简介（可选）"></textarea>
+                    </div>
+                    <div class="col-12">
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-check-circle"></i> 添加图书
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+
+        <!-- TXT文件导入 -->
+        <div class="add-novel-section">
+            <h4><i class="bi bi-file-earmark-text"></i> TXT文件批量导入</h4>
+            <form method="POST" action="{{ url_for('add_novel') }}" enctype="multipart/form-data" id="importForm">
+                <input type="hidden" name="action" value="import_txt">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label required">目标分类</label>
+                        <select name="import_category_id" class="form-select" required>
+                            <option value="">请选择分类</option>
+                            {% for cat in categories %}
+                            <option value="{{ cat.id }}">{{ cat.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label">默认作者</label>
+                        <input type="text" name="default_author" class="form-control" value="未知作者" placeholder="无作者信息时使用">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label required">选择TXT文件</label>
+                        <div class="upload-zone" id="uploadZone">
+                            <div class="icon"><i class="bi bi-cloud-upload"></i></div>
+                            <div class="text">拖拽TXT文件到此处，或 <strong>点击选择文件</strong></div>
+                            <input type="file" name="txt_files" id="fileInput" accept=".txt" multiple style="display:none;">
+                        </div>
+                        <div class="file-list" id="fileList"></div>
+                    </div>
+                    <div class="col-12">
+                        <button type="submit" class="btn btn-success" id="importBtn" disabled>
+                            <i class="bi bi-upload"></i> 开始导入
+                        </button>
+                        <span class="text-muted ms-2" id="importHint">请先选择文件</span>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const uploadZone = document.getElementById('uploadZone');
+    const fileInput = document.getElementById('fileInput');
+    const fileList = document.getElementById('fileList');
+    const importBtn = document.getElementById('importBtn');
+    const importHint = document.getElementById('importHint');
+    let selectedFiles = [];
+
+    // 点击上传区域
+    uploadZone.addEventListener('click', () => fileInput.click());
+
+    // 拖拽事件
+    uploadZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        uploadZone.classList.add('dragover');
+    });
+    uploadZone.addEventListener('dragleave', () => {
+        uploadZone.classList.remove('dragover');
+    });
+    uploadZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        uploadZone.classList.remove('dragover');
+        handleFiles(e.dataTransfer.files);
+    });
+
+    // 文件选择
+    fileInput.addEventListener('change', () => {
+        handleFiles(fileInput.files);
+    });
+
+    function handleFiles(files) {
+        for (let f of files) {
+            if (f.name.toLowerCase().endsWith('.txt') && !selectedFiles.find(sf => sf.name === f.name)) {
+                selectedFiles.push(f);
+            }
+        }
+        renderFileList();
+    }
+
+    function renderFileList() {
+        fileList.innerHTML = '';
+        if (selectedFiles.length === 0) {
+            importBtn.disabled = true;
+            importHint.textContent = '请先选择文件';
+            return;
+        }
+        selectedFiles.forEach((f, i) => {
+            const div = document.createElement('div');
+            div.className = 'file-item';
+            div.innerHTML = `
+                <span><i class="bi bi-file-text"></i> ${f.name} (${(f.size / 1024).toFixed(1)} KB)</span>
+                <span class="remove-file" data-index="${i}">&times;</span>
+            `;
+            fileList.appendChild(div);
+        });
+        // 更新DataTransfer
+        const dt = new DataTransfer();
+        selectedFiles.forEach(f => dt.items.add(f));
+        fileInput.files = dt.files;
+        
+        importBtn.disabled = false;
+        importHint.textContent = `已选择 ${selectedFiles.length} 个文件`;
+        
+        // 移除事件
+        document.querySelectorAll('.remove-file').forEach(el => {
+            el.addEventListener('click', function() {
+                const idx = parseInt(this.dataset.index);
+                selectedFiles.splice(idx, 1);
+                renderFileList();
+            });
+        });
+    }
+</script>
+{% endblock %}

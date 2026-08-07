@@ -1,13 +1,16 @@
-# MySQL版本的Flask应用（无外键约束）
+# SQLite版本的Flask应用（云端环境适配）
 from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime, timedelta
 from sqlalchemy import func, extract
-import pymysql
+import os
+import re
+import chardet
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'XXXXXXXX'
-app.config['SQLALCHEMY_DATABASE_URI'] = 'mysql+pymysql://novol:XXXXXXXXX@X.X.X.X/novol'
+basedir = os.path.abspath(os.path.dirname(__file__))
+app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///' + os.path.join(basedir, 'novel.db')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 db = SQLAlchemy(app)
@@ -194,11 +197,11 @@ def novel_list():
         query = query.order_by(Novel.created_at.asc())
         print("DEBUG: 应用创建时间排序（升序）")
     elif sort_by == 'title':
-        # 使用COLLATE确保中文字符正确排序
-        query = query.order_by(db.text("novels.title COLLATE utf8mb4_unicode_ci ASC"), Novel.created_at.desc())
+        # SQLite原生支持中文字符排序
+        query = query.order_by(Novel.title.asc(), Novel.created_at.desc())
         print("DEBUG: 应用标题排序（升序）")
     elif sort_by == 'title_desc':
-        query = query.order_by(db.text("novels.title COLLATE utf8mb4_unicode_ci DESC"), Novel.created_at.desc())
+        query = query.order_by(Novel.title.desc(), Novel.created_at.desc())
         print("DEBUG: 应用标题排序（降序）")
     elif sort_by == 'rating':
         query = query.order_by(Novel.avg_rating.desc(), Novel.created_at.desc())
@@ -971,10 +974,11 @@ def novel_calendar():
             func.date(Novel.created_at)
         ).all()
         
-        # 转换为字典格式
+        # 转换为字典格式（兼容SQLite返回字符串/MySQL返回date对象）
         calendar_data = {}
         for stat in stats:
-            calendar_data[stat.date.strftime('%Y-%m-%d')] = stat.count
+            date_str = stat.date if isinstance(stat.date, str) else stat.date.strftime('%Y-%m-%d')
+            calendar_data[date_str] = stat.count
         
         return jsonify({
             'success': True,
@@ -1103,17 +1107,221 @@ def get_categories():
             'message': str(e)
         }), 500
 
+# ===== 添加图书和导入TXT模块 =====
+
+@app.route('/add_novel', methods=['GET', 'POST'])
+def add_novel():
+    """添加图书页面 - 支持手动添加和TXT导入"""
+    categories = Category.query.order_by(Category.name).all()
+    
+    if request.method == 'POST':
+        action = request.form.get('action', 'manual')
+        
+        if action == 'manual':
+            # 手动添加单个小说
+            title = request.form.get('title', '').strip()
+            author = request.form.get('author', '').strip()
+            description = request.form.get('description', '').strip()
+            category_id = request.form.get('category_id', type=int)
+            status = request.form.get('status', 'ongoing')
+            
+            if not title:
+                flash('小说标题不能为空', 'danger')
+                return render_template('add_novel.html', categories=categories)
+            if not author:
+                flash('作者不能为空', 'danger')
+                return render_template('add_novel.html', categories=categories)
+            if not category_id:
+                flash('请选择分类', 'danger')
+                return render_template('add_novel.html', categories=categories)
+            
+            # 检查是否已存在
+            existing = Novel.query.filter_by(title=title).first()
+            if existing:
+                flash(f'小说「{title}」已存在', 'warning')
+                return render_template('add_novel.html', categories=categories)
+            
+            try:
+                novel = Novel(
+                    title=title,
+                    author=author,
+                    description=description or f'尚未添加简介',
+                    category_id=category_id,
+                    status=status,
+                    total_chapters=0,
+                    word_count=0,
+                    created_at=datetime.utcnow(),
+                    updated_at=datetime.utcnow()
+                )
+                db.session.add(novel)
+                db.session.commit()
+                flash(f'小说「{title}」添加成功！', 'success')
+                return redirect(url_for('add_novel'))
+            except Exception as e:
+                db.session.rollback()
+                flash(f'添加失败: {str(e)}', 'danger')
+        
+        elif action == 'import_txt':
+            # TXT文件导入
+            category_id = request.form.get('import_category_id', type=int)
+            default_author = request.form.get('default_author', '未知作者').strip() or '未知作者'
+            uploaded_files = request.files.getlist('txt_files')
+            
+            if not category_id:
+                flash('请选择分类', 'danger')
+                return render_template('add_novel.html', categories=categories)
+            if not uploaded_files or not any(f.filename for f in uploaded_files):
+                flash('请选择要导入的TXT文件', 'danger')
+                return render_template('add_novel.html', categories=categories)
+            
+            success_count = 0
+            skip_count = 0
+            fail_count = 0
+            
+            for file in uploaded_files:
+                if not file.filename:
+                    continue
+                if not file.filename.lower().endswith('.txt'):
+                    skip_count += 1
+                    continue
+                
+                try:
+                    # 读取文件内容并检测编码
+                    raw_data = file.read()
+                    file.seek(0)
+                    
+                    detected = chardet.detect(raw_data[:10240])
+                    encoding = detected.get('encoding', 'utf-8')
+                    
+                    content = None
+                    try_encodings = [encoding] if encoding else []
+                    try_encodings.extend(['utf-8', 'gbk', 'gb2312', 'gb18030', 'utf-16', 'big5'])
+                    
+                    for enc in try_encodings:
+                        if not enc:
+                            continue
+                        try:
+                            content = raw_data.decode(enc)
+                            break
+                        except (UnicodeDecodeError, UnicodeError):
+                            continue
+                    
+                    if not content:
+                        fail_count += 1
+                        continue
+                    
+                    if len(content.strip()) < 50:
+                        skip_count += 1
+                        continue
+                    
+                    # 提取标题
+                    filename = file.filename
+                    title = os.path.splitext(filename)[0]
+                    # 清理常见标记
+                    for pattern in [r'\[搜书吧\]', r'\[.*?\]', r'（.*?）', r'\(.*?\)', r'-soushu.*', r'--.*']:
+                        title = re.sub(pattern, '', title, flags=re.IGNORECASE)
+                    title = re.sub(r'\s+', ' ', title).strip()
+                    if not title:
+                        title = filename
+                    
+                    # 检查是否已存在
+                    existing = Novel.query.filter_by(title=title).first()
+                    if existing:
+                        skip_count += 1
+                        continue
+                    
+                    # 提取章节
+                    chapters_data = _extract_chapters(content)
+                    
+                    # 创建小说
+                    novel = Novel(
+                        title=title,
+                        author=default_author,
+                        description=f'从TXT文件导入：{filename}',
+                        category_id=category_id,
+                        total_chapters=len(chapters_data),
+                        word_count=len(content),
+                        status='completed',
+                        created_at=datetime.utcnow(),
+                        updated_at=datetime.utcnow()
+                    )
+                    db.session.add(novel)
+                    db.session.flush()
+                    
+                    # 创建章节
+                    for i, ch_data in enumerate(chapters_data, 1):
+                        chapter = Chapter(
+                            novel_id=novel.id,
+                            chapter_number=i,
+                            title=ch_data['title'][:200],
+                            content=ch_data['content'],
+                            word_count=len(ch_data['content']),
+                            created_at=datetime.utcnow()
+                        )
+                        db.session.add(chapter)
+                    
+                    db.session.commit()
+                    success_count += 1
+                    
+                except Exception as e:
+                    db.session.rollback()
+                    fail_count += 1
+            
+            flash(f'导入完成：成功 {success_count} 本，跳过 {skip_count} 本，失败 {fail_count} 本', 
+                  'success' if success_count > 0 else 'warning')
+            return redirect(url_for('add_novel'))
+    
+    return render_template('add_novel.html', categories=categories)
+
+
+def _extract_chapters(content):
+    """从内容中提取章节"""
+    chapter_patterns = [
+        r'第[一二三四五六七八九十百千万\d]+章[^\n]*',
+        r'第[一二三四五六七八九十百千万\d]+节[^\n]*',
+        r'第[一二三四五六七八九十百千万\d]+回[^\n]*',
+        r'^\d+[\.\-\s]*[^\n]*',
+        r'^[一二三四五六七八九十]+[\.\-、\s]*[^\n]*'
+    ]
+    
+    lines = content.split('\n')
+    chapters = []
+    current_chapter = {"title": "第一章", "content": ""}
+    
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        
+        is_chapter_title = False
+        for pattern in chapter_patterns:
+            if re.match(pattern, line) and len(line) < 200:
+                if current_chapter["content"].strip():
+                    chapters.append(current_chapter)
+                current_chapter = {"title": line, "content": ""}
+                is_chapter_title = True
+                break
+        
+        if not is_chapter_title:
+            current_chapter["content"] += line + "\n"
+    
+    if current_chapter["content"].strip():
+        chapters.append(current_chapter)
+    
+    if not chapters:
+        chapters = [{"title": "正文", "content": content}]
+    
+    return chapters
+
+
 if __name__ == '__main__':
     print("🚀 启动小说阅读网站...")
     print("📊 数据库配置:")
-    print(f"   - 数据库: MySQL 9.4.0")
-    print(f"   - 地址: X.X.X.X:3306")
-    print(f"   - 数据库: novol")
-    print(f"   - 用户: novol")
+    print(f"   - 数据库: SQLite")
+    print(f"   - 文件: novel.db")
     print("🌐 访问地址:")
     print("   - 本地: http://127.0.0.1:5000")
-    print("   - 局域网: http://X.X.X.X:5000")
-    print("   - 添加测试数据: http://X.X.X.X:5000/add_test_data")
+    print("   - 添加测试数据: http://127.0.0.1:5000/add_test_data")
     print("-" * 50)
     
     app.run(

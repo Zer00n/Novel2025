@@ -26,6 +26,11 @@
                     <li class="nav-item">
                         <a class="nav-link" href="{{ url_for('novel_list') }}">小说列表</a>
                     </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('add_novel') }}">
+                            <i class="bi bi-plus-circle"></i> 添加图书
+                        </a>
+                    </li>
                 </ul>
                 
                 <form class="d-flex me-3" action="{{ url_for('search') }}" method="GET">
